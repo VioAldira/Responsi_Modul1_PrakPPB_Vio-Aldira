@@ -1,92 +1,97 @@
+require('dotenv').config();
 const express = require('express');
-const fs = require('fs'); 
+const { createClient } = require('@supabase/supabase-js');
+
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+const supabaseUrl = process.env.SUPABASE_URL;
+const supabaseKey = process.env.SUPABASE_KEY;
+const supabase = createClient(supabaseUrl, supabaseKey);
+
 app.use(express.json());
 
-const dataPath = './items.json';
-
-const readData = () => {
-  const jsonData = fs.readFileSync(dataPath);
-  return JSON.parse(jsonData);
-};
-
-const writeData = (data) => {
-  fs.writeFileSync(dataPath, JSON.stringify(data, null, 2));
-};
-
 // ===================================
-//  ENDPOINTS API 
+// === ENDPOINTS API DENGAN SUPABASE ===
 // ===================================
 
-app.get('/items', (req, res) => {
-  const items = readData();
-  const { status } = req.query; 
+app.get('/items', async (req, res) => {
+  const { status } = req.query;
+  let query = supabase.from('items').select('*').order('id', { ascending: true });
 
   if (status) {
-    const filteredItems = items.filter(
-      (item) => item.status.toLowerCase() === status.toLowerCase()
-    );
-    return res.json(filteredItems);
+    query = query.eq('status', status); 
   }
 
-  res.json(items);
+  const { data, error } = await query;
+
+  if (error) {
+    return res.status(500).json({ error: error.message });
+  }
+  res.json(data);
 });
 
-app.post('/items', (req, res) => {
-  const items = readData();
-  const newItem = {
-    id: items.length > 0 ? Math.max(...items.map(item => item.id)) + 1 : 1, 
-    nama: req.body.nama,
-    status: req.body.status || "Sedang Dicuci", 
-    tanggalMasuk: req.body.tanggalMasuk,
-    tanggalSelesai: req.body.tanggalSelesai || "-" 
-  };
+app.post('/items', async (req, res) => {
+  const { nama, status, tanggalMasuk, tanggalSelesai } = req.body;
 
-  if (!newItem.nama || !newItem.tanggalMasuk) {
+  if (!nama || !tanggalMasuk) {
     return res.status(400).json({ message: "Nama dan tanggalMasuk wajib diisi." });
   }
 
-  items.push(newItem);
-  writeData(items);
-  res.status(201).json({ message: "Data sepatu berhasil ditambahkan." });
+  const { data, error } = await supabase
+    .from('items')
+    .insert([
+      {
+        nama: nama,
+        status: status || 'Sedang Dicuci',
+        tanggalMasuk: tanggalMasuk,
+        tanggalSelesai: tanggalSelesai || null,
+      },
+    ])
+    .select();
+
+  if (error) {
+    return res.status(500).json({ error: error.message });
+  }
+  res.status(201).json({ message: "Data sepatu berhasil ditambahkan.", data: data });
 });
 
-app.put('/items/:id', (req, res) => {
-  const items = readData();
+app.put('/items/:id', async (req, res) => {
   const id = parseInt(req.params.id);
-  const itemIndex = items.findIndex((item) => item.id === id);
+  const { status, tanggalSelesai } = req.body;
 
-  if (itemIndex === -1) {
-    return res.status(404).json({ message: "Data sepatu tidak ditemukan." });
+  const { data, error } = await supabase
+    .from('items')
+    .update({ status: status, tanggalSelesai: tanggalSelesai })
+    .eq('id', id)
+    .select();
+
+  if (error) {
+    return res.status(500).json({ error: error.message });
   }
-
-  items[itemIndex] = {
-    ...items[itemIndex],
-    status: req.body.status || items[itemIndex].status,
-    tanggalSelesai: req.body.tanggalSelesai || items[itemIndex].tanggalSelesai
-  };
-
-  writeData(items);
-  res.json({ message: "Status sepatu berhasil diperbarui." });
+  if (data.length === 0) {
+      return res.status(404).json({ message: "Data sepatu tidak ditemukan." });
+  }
+  res.json({ message: "Status sepatu berhasil diperbarui.", data: data });
 });
 
-app.delete('/items/:id', (req, res) => {
-  let items = readData();
+app.delete('/items/:id', async (req, res) => {
   const id = parseInt(req.params.id);
-  const itemIndex = items.findIndex((item) => item.id === id);
 
-  if (itemIndex === -1) {
+  const { data, error } = await supabase
+    .from('items')
+    .delete()
+    .eq('id', id)
+    .select();
+    
+  if (error) {
+    return res.status(500).json({ error: error.message });
+  }
+  if (data.length === 0) {
     return res.status(404).json({ message: "Data sepatu tidak ditemukan." });
   }
-
-  items.splice(itemIndex, 1);
-
-  writeData(items);
   res.json({ message: "Data sepatu berhasil dihapus." });
 });
-
 
 app.listen(PORT, () => {
   console.log(`Server berjalan di http://localhost:${PORT}`);
